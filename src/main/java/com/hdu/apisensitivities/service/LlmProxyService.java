@@ -17,6 +17,19 @@ import java.util.stream.Collectors;
 import com.hdu.apisensitivities.service.SensitiveDetection.NlpScanner;
 import com.hdu.apisensitivities.service.Desensitization.SemanticPlaceholderStrategy;
 
+/**
+ * LLM 代理服务，负责处理大语言模型请求的全流程。
+ * <p>
+ * 主要功能包括：
+ * <ul>
+ *     <li>接收 {@link LlmRequest} 或 {@link ApiRequest} 请求</li>
+ *     <li>根据数据类型（文本/JSON/二进制等）进行敏感信息脱敏</li>
+ *     <li>调用对应的 {@link LlmClient} 实现与真实 LLM API 交互</li>
+ *     <li>对返回内容再次脱敏并封装为 {@link LlmResponse} 或 {@link ApiResponse}</li>
+ *     <li>支持同步、异步、批量处理及提供商健康测试</li>
+ * </ul>
+ * </p>
+ */
 @Slf4j
 @Service
 public class LlmProxyService {
@@ -29,6 +42,13 @@ public class LlmProxyService {
     private final LlmConfigService configService;
     private final Map<LlmProvider, LlmClient> llmClients;
 
+    /**
+     * 构造 LLM 代理服务实例。
+     *
+     * @param desensitizationManager 敏感信息脱敏管理器，用于输入/输出的内容脱敏
+     * @param configService          LLM 提供商配置服务，获取各提供商的 API 密钥、端点等配置
+     * @param clients                所有已注册的 LLM 客户端实现，将按支持的提供商自动映射
+     */
     @Autowired
     public LlmProxyService(DesensitizationManager desensitizationManager,
                            LlmConfigService configService,
@@ -136,6 +156,7 @@ public class LlmProxyService {
         }
     }
 
+    
     //处理LLM请求（兼容旧版ApiRequest）
     public ApiResponse processLlmRequest(ApiRequest request) {
         LlmRequest llmRequest = request.toLlmRequest();
@@ -143,6 +164,12 @@ public class LlmProxyService {
         return llmResponse.toApiResponse();
     }
 
+    /**
+     * 异步处理 LLM 请求（新版）。
+     *
+     * @param request LLM 请求对象
+     * @return 包含 {@link LlmResponse} 的 CompletableFuture
+     */
     @Async
     public CompletableFuture<LlmResponse> processLlmRequestAsync(LlmRequest request) {
         return CompletableFuture.completedFuture(processLlmRequest(request));
@@ -170,7 +197,14 @@ public class LlmProxyService {
                 ));
     }
 
-    //测试所有提供商配置
+    /**
+     * 测试所有已注册 LLM 提供商的配置是否有效。
+     * <p>
+     * 依次调用每个客户端的 {@link LlmClient#validateConfig(LlmConfig)} 方法。
+     * </p>
+     *
+     * @return 每个提供商对应的测试结果（true=配置有效，false=无效或异常）
+     */
     public Map<LlmProvider, Boolean> testAllProviders() {
         return llmClients.entrySet().stream()
                 .collect(Collectors.toMap(
@@ -188,7 +222,13 @@ public class LlmProxyService {
                 ));
     }
 
-    // 根据不同数据类型执行敏感信息保护
+    /**
+     * 根据请求的数据类型执行输入脱敏、API 调用和输出脱敏的核心逻辑。
+     *
+     * @param request 原始 LLM 请求
+     * @param config  对应提供商的配置
+     * @return 封装了原始响应、脱敏响应及输入/输出敏感实体的结果对象
+     */
     private DesensitizationResult processWithDataSensitiveProtection(LlmRequest request, LlmConfig config) {
     // 1. 基础脱敏 (正则等基础逻辑)
         DesensitizationRequest inputRequest = buildDesensitizationRequestForLlm(request);
