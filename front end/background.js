@@ -1,8 +1,6 @@
-// 后台服务脚本
 chrome.runtime.onInstalled.addListener(() => {
   console.log('脱敏安全助手已安装')
-  
-  // 初始化默认设置
+
   chrome.storage.local.set({
     settings: {
       autoDesense: true,

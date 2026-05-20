@@ -9,13 +9,6 @@ const settings = {
   }
 }
 
-const desenseRules = [
-  { pattern: /\b1[3-9]\d{9}\b/g, replacement: '[PHONE]', name: '手机号', key: 'phone' },
-  { pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, replacement: '[EMAIL]', name: '邮箱', key: 'email' },
-  { pattern: /\b\d{17}[\dXx]|\b\d{15}\b/g, replacement: '[ID_CARD]', name: '身份证', key: 'idcard' },
-  { pattern: /\b\d{16,19}\b/g, replacement: '[BANK_CARD]', name: '银行卡', key: 'bankcard' }
-]
-
 const dangerKeywords = [
   { word: '炸药', level: 'danger', message: '⚠️ 检测到危险词汇"炸药"' },
   { word: '炸弹', level: 'danger', message: '⚠️ 检测到危险词汇"炸弹"' },
@@ -28,16 +21,48 @@ const dangerKeywords = [
 ]
 
 function desensitize(text) {
-  if (!text || !settings.autoDesense) return text
-  let result = text
-  for (const rule of desenseRules) {
-    if (settings.enabledRules[rule.key]) {
-      result = result.replace(rule.pattern, rule.replacement)
-    }
-  }
-  return result
-}
+  if (!text || !settings.autoDesense) return text;
+  let result = text;
 
+  // 1. 身份证：优先处理，且必须加上边界判断（不是数字开头/结尾的部分）
+  if (settings.enabledRules.idcard) {
+    // 使用 \b 边界匹配，避免匹配到银行卡或手机号的一部分
+    result = result.replace(/\b\d{17}[\dXx]|\b\d{15}\b/g, (match) => {
+      // 只保留前6位，后面全部用*
+      return match.slice(0, 6) + '*'.repeat(match.length - 6);
+    });
+  }
+
+  // 2. 手机号：保留前3位和后4位，中间****
+  if (settings.enabledRules.phone) {
+    result = result.replace(/\b1[3-9]\d{9}\b/g, (match) => {
+      return match.slice(0, 3) + '****' + match.slice(-4);
+    });
+  }
+
+  // 3. 邮箱：必须包含@和完整域名
+  if (settings.enabledRules.email) {
+    result = result.replace(/([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, (match, username, domain) => {
+      let hidden;
+      if (username.length <= 2) {
+        hidden = '*'.repeat(username.length);
+      } else {
+        hidden = username[0] + '*'.repeat(username.length - 2) + username[username.length - 1];
+      }
+      return hidden + '@' + domain;
+    });
+  }
+
+  // 4. 银行卡号：保留前4位和后4位
+  if (settings.enabledRules.bankcard) {
+    result = result.replace(/\b\d{16,19}\b/g, (match) => {
+      return match.slice(0, 4) + '*'.repeat(match.length - 8) + match.slice(-4);
+    });
+  }
+
+  return result;
+}
+// 检测危险词
 function detectDanger(text) {
   if (!text || !settings.autoWarn) return []
   const found = []
@@ -49,6 +74,7 @@ function detectDanger(text) {
   return found
 }
 
+// 显示通知
 function showNotification(message, type = 'info') {
   const colors = {
     danger: '#dc2626',
@@ -74,7 +100,6 @@ function showNotification(message, type = 'info') {
     animation: slideInRight 0.3s ease;
   `
   
-  // 添加动画样式
   if (!document.querySelector('#desense-style')) {
     const style = document.createElement('style')
     style.id = 'desense-style'
@@ -91,7 +116,6 @@ function showNotification(message, type = 'info') {
   setTimeout(() => notification.remove(), 3000)
 }
 
-// ==================== 悬浮球 ====================
 let floatingBtn = null
 
 function createFloatingButton() {
@@ -122,36 +146,41 @@ function createFloatingButton() {
   
   floatingBtn.onmouseenter = () => floatingBtn.style.transform = 'scale(1.05)'
   floatingBtn.onmouseleave = () => floatingBtn.style.transform = 'scale(1)'
-  floatingBtn.onclick = () => {
-    alert('🛡️ 脱敏安全助手\n\n✅ 正在运行中！\n\n功能：\n• 自动检测手机号 → [PHONE]\n• 自动检测邮箱 → [EMAIL]\n• 自动检测身份证 → [ID_CARD]\n• 检测危险词并警告\n\n在输入框中输入敏感信息即可测试')
+  floatingBtn.onclick = (e) => {
+    e.stopPropagation()
+    alert('🛡️ 脱敏安全助手\n\n✅ 正在运行中！\n\n功能：\n• 手机号 → 138****5678（中间4位隐藏）\n• 邮箱 → a***b@example.com（首尾保留，中间星号）\n• 身份证 → 110101************（前6位保留）\n• 检测危险词并警告\n\n在输入框中输入敏感信息即可测试')
   }
   
   document.body.appendChild(floatingBtn)
   console.log('[脱敏助手] ✅ 已启动，正在监听输入框...')
 }
 
-// ==================== 核心：监听输入框 ====================
 const monitoredInputs = new WeakSet()
-let totalDetections = 0
 
-function getInputValue(input) {
-  if (input.value !== undefined) return input.value
-  if (input.innerText !== undefined) return input.innerText
-  if (input.textContent !== undefined) return input.textContent
-  return ''
+function getInputValue(element) {
+  if (!element) return '';
+  if (element.value !== undefined) return element.value;
+  if (element.innerText) return element.innerText;
+  return element.textContent || '';
 }
 
-function setInputValue(input, value) {
-  if (input.value !== undefined) {
-    input.value = value
-  } else if (input.innerText !== undefined) {
-    input.innerText = value
-  } else if (input.textContent !== undefined) {
-    input.textContent = value
+function setInputValue(element, value) {
+  if (!element) return;
+  if (element.value !== undefined) {
+    element.value = value;
+  } else {
+    element.innerText = value;
   }
-  // 触发事件让页面知道值变了
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  input.dispatchEvent(new Event('change', { bubbles: true }))
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+// 防抖函数，避免频繁触发
+function debounce(func, delay) {
+  let timer;
+  return function(...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => func.apply(this, args), delay);
+  };
 }
 
 function monitorInput(input) {
@@ -160,49 +189,48 @@ function monitorInput(input) {
   
   console.log('[脱敏助手] 监听输入框:', input.tagName, input.id || input.className || '')
   
-  const handleInput = (e) => {
-    const originalText = getInputValue(input)
-    if (!originalText || originalText.length === 0) return
-    
-    // 检测危险词
-    const dangers = detectDanger(originalText)
+  // 使用防抖，避免输入过程中频繁弹窗
+  const handleInput = debounce((e) => {
+    const inputEl = e.target;
+    const originalText = getInputValue(inputEl);
+    if (!originalText) return;
+
+    // 危险词检测
+    const dangers = detectDanger(originalText);
     if (dangers.length > 0) {
-      dangers.forEach(d => showNotification(d.message, d.level))
-      console.log('[脱敏助手] ⚠️ 检测到危险词:', dangers.map(d => d.word).join(', '))
+      dangers.forEach(d => showNotification(d.message, d.level));
     }
-    
+
     // 脱敏处理
-    const desensitizedText = desensitize(originalText)
-    if (desensitizedText !== originalText && settings.autoDesense) {
-      totalDetections++
-      console.log('[脱敏助手] 🔒 检测到敏感信息，已脱敏:', originalText, '→', desensitizedText)
-      
-      // 显示通知
-      showNotification(`🔒 检测到敏感信息，已为您脱敏`, 'info')
-      
-      // 弹窗询问是否替换
-      const shouldReplace = confirm(
-        '🛡️ 脱敏安全助手\n\n' +
-        '检测到敏感信息！\n\n' +
-        '📝 原始内容：\n' + originalText.substring(0, 100) + (originalText.length > 100 ? '...' : '') + '\n\n' +
-        '✨ 脱敏后：\n' + desensitizedText.substring(0, 100) + (desensitizedText.length > 100 ? '...' : '') + '\n\n' +
-        '是否替换为脱敏内容？'
-      )
-      
-      if (shouldReplace) {
-        setInputValue(input, desensitizedText)
-        showNotification('✅ 已替换为脱敏内容', 'info')
-      }
+    let desensitizedText = originalText;
+    if (settings.autoDesense) {
+      desensitizedText = desensitize(originalText);
     }
-  }
+
+    // 如果有变化，弹出确认框（只弹一次）
+    if (desensitizedText !== originalText) {
+      // 避免重复弹窗，检查是否已经弹过
+      if (inputEl._confirming) return;
+      inputEl._confirming = true;
+      
+      const userConfirmed = confirm("检测到敏感信息，是否脱敏？\n\n原文本：" + originalText + "\n\n脱敏后：" + desensitizedText);
+      if (userConfirmed) {
+        setInputValue(inputEl, desensitizedText);
+        showNotification('✅ 脱敏完成');
+      }
+      
+      setTimeout(() => {
+        inputEl._confirming = false;
+      }, 500);
+    }
+  }, 300); // 300ms 防抖，等用户输入停顿后再处理
   
   input.addEventListener('input', handleInput)
-  input.addEventListener('keyup', handleInput)
+  // 移除 keyup 监听，避免重复触发（input 已经足够）
 }
 
 // 查找所有输入框
 function findAllInputs() {
-  // 全面覆盖各种输入框类型
   const selectors = [
     'textarea',
     'input[type="text"]',
@@ -241,7 +269,6 @@ function findAllInputs() {
   return [...new Set(inputs)]
 }
 
-// 扫描并监听所有输入框
 let scanCount = 0
 function scanAndMonitor() {
   const inputs = findAllInputs()
@@ -253,7 +280,6 @@ function scanAndMonitor() {
   }
 }
 
-// ==================== 启动 ====================
 function init() {
   if (!document.body) {
     setTimeout(init, 100)
@@ -263,10 +289,8 @@ function init() {
   createFloatingButton()
   scanAndMonitor()
   
-  // 定时扫描新出现的输入框
   setInterval(scanAndMonitor, 2000)
   
-  // 监听 DOM 变化
   const observer = new MutationObserver(() => {
     scanAndMonitor()
   })
@@ -275,7 +299,6 @@ function init() {
   console.log('[脱敏助手] 🛡️ 脱敏安全助手已启动！')
 }
 
-// 页面加载完成后启动
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init)
 } else {
